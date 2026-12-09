@@ -12,6 +12,7 @@ public sealed class PackagedStartupRegistration : IStartupRegistration
 {
     private readonly string _taskId;
     private readonly Func<string, string> _text;
+    private readonly Lazy<Task<StartupTask?>> _task;
 
     /// <param name="taskId">TaskId of the startup task in the app's manifest.</param>
     /// <param name="text">Looks up a localized text by key.</param>
@@ -21,7 +22,13 @@ public sealed class PackagedStartupRegistration : IStartupRegistration
         ArgumentNullException.ThrowIfNull(text);
         _taskId = taskId;
         _text = text;
+
+        // Looked up once, off the UI thread (B4); IsEnabled then only reads the task's State property.
+        _task = new Lazy<Task<StartupTask?>>(() => Task.Run(LoadAsync));
     }
+
+    /// <summary>Starts the lookup early so the first IsEnabled does not wait for it.</summary>
+    public void Preload() => _ = _task.Value;
 
     public bool IsEnabled => GetTask()?.State is StartupTaskState.Enabled or StartupTaskState.EnabledByPolicy;
 
@@ -53,9 +60,15 @@ public sealed class PackagedStartupRegistration : IStartupRegistration
 
     private StartupTask? GetTask()
     {
+        var task = _task.Value;
+        return task.Wait(TimeSpan.FromSeconds(2)) ? task.Result : null;
+    }
+
+    private async Task<StartupTask?> LoadAsync()
+    {
         try
         {
-            return StartupTask.GetAsync(_taskId).AsTask().GetAwaiter().GetResult();
+            return await StartupTask.GetAsync(_taskId).AsTask().ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is ArgumentException or System.Runtime.InteropServices.COMException)
         {
