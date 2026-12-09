@@ -217,9 +217,15 @@ public class LevelerLinkTests
         link.StatusChanged += updates.Add;
         link.Start();
 
+        int shown = 0;
+        Assert.False(await link.TrySendAsync(LevelerPipe.ShowWindow)); // not connected yet
         var status = new LevelerStatus(true, "Speakers", [new LevelerApp("a.exe", "A‮", true, true, false, false, 0.5, -2)]);
         var server = new PipeServer(name, new HelloData(LevelerPipe.App, "1.0.1", 1),
-            new Dictionary<string, PipeCommandHandler> { [LevelerPipe.GetStatus] = (_, _) => Task.FromResult<object?>(status) },
+            new Dictionary<string, PipeCommandHandler>
+            {
+                [LevelerPipe.GetStatus] = (_, _) => Task.FromResult<object?>(status),
+                [LevelerPipe.ShowWindow] = (_, _) => { shown++; return Task.FromResult<object?>(null); },
+            },
             [LevelerPipe.StatusChanged]);
         server.Start();
 
@@ -229,6 +235,9 @@ public class LevelerLinkTests
         for (int i = 0; i < 100 && server.ClientCount == 0; i++) await Task.Delay(20);
         await server.BroadcastAsync(LevelerPipe.StatusChanged, status with { LevelingEnabled = false });
         Assert.False(Next(updates)!.LevelingEnabled);
+        Assert.True(await link.TrySendAsync(LevelerPipe.ShowWindow));
+        Assert.Equal(1, shown);
+        Assert.False(await link.TrySendAsync("volume.set")); // not offered
 
         await server.DisposeAsync();
         Assert.Null(Next(updates));

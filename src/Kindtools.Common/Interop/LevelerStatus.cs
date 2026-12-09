@@ -11,6 +11,9 @@ public static class LevelerPipe
     /// <summary>Carries <see cref="LevelerStatus"/>; sent when something visible changed, at most a few times a second.</summary>
     public const string StatusChanged = "status.changed";
 
+    /// <summary>Brings the Leveler's window to the front (no data; changes nothing).</summary>
+    public const string ShowWindow = "window.show";
+
     /// <summary>Per Windows session, so users on one PC never meet: "Kindtools.VolumeLeveler.v1.&lt;session&gt;".</summary>
     public static string PipeName(int sessionId) => KindtoolsPipeNames.For(App, sessionId);
 }

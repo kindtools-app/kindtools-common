@@ -13,6 +13,7 @@ public sealed class LevelerLink : IAsyncDisposable
     private readonly Action<string>? _log;
     private readonly CancellationTokenSource _stop = new();
     private LevelerStatus? _status;
+    private PipeClient? _client;
     private Task? _loop;
 
     /// <param name="connect">Opens the pipe (on Windows with the server check of Kindtools.Common.Windows).</param>
@@ -60,6 +61,7 @@ public sealed class LevelerLink : IAsyncDisposable
                     {
                         if (message.Name == LevelerPipe.StatusChanged) Publish(Read(message.Data));
                     };
+                    Volatile.Write(ref _client, client);
                     _log?.Invoke($"Connected to {LevelerStatusSanitizer.Text(client.Server.App)} {LevelerStatusSanitizer.Text(client.Server.Version)}.");
                     Publish(Read(await client.SendCommandAsync(LevelerPipe.GetStatus, cancellationToken: token).ConfigureAwait(false)));
                     if (client.IsConnected) await gone.Task.WaitAsync(token).ConfigureAwait(false);
@@ -75,11 +77,28 @@ public sealed class LevelerLink : IAsyncDisposable
             }
             finally
             {
+                Volatile.Write(ref _client, null);
                 if (client is not null) await client.DisposeAsync().ConfigureAwait(false);
                 if (Status is not null) Publish(null);
             }
 
             try { await Task.Delay(_retry, token).ConfigureAwait(false); } catch (OperationCanceledException) { }
+        }
+    }
+
+    /// <summary>Sends a command the Leveler offers; false when it is not connected, does not offer it or fails.</summary>
+    public async Task<bool> TrySendAsync(string command)
+    {
+        var client = Volatile.Read(ref _client);
+        if (client is null || !client.Capabilities.Commands.Contains(command)) return false;
+        try
+        {
+            await client.SendCommandAsync(command).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException or OperationCanceledException)
+        {
+            return false;
         }
     }
 

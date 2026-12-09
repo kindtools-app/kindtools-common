@@ -37,17 +37,21 @@ public static partial class SecurePipes
     /// must be named <paramref name="exeFileName"/> (e.g. "VolumeLeveler.exe"). Ownership by the current user is
     /// already enforced by <see cref="PipeOptions.CurrentUserOnly"/> on the client.
     /// </summary>
-    public static PipeServerCheck ServerIs(string exeFileName) => stream =>
+    /// <param name="exeFileName">Expected file name of the server's exe.</param>
+    /// <param name="verified">Gets the full path of a server that passed the check (e.g. to start it again later).</param>
+    public static PipeServerCheck ServerIs(string exeFileName, Action<string>? verified = null) => stream =>
     {
         if (!GetNamedPipeServerProcessId(stream.SafePipeHandle, out uint pid)) return false;
         if (!ProcessIdToSessionId(pid, out uint session) || session != (uint)CurrentSessionId) return false;
         var path = ImagePath(pid);
-        return path is not null && string.Equals(Path.GetFileName(path), exeFileName, StringComparison.OrdinalIgnoreCase);
+        if (path is null || !string.Equals(Path.GetFileName(path), exeFileName, StringComparison.OrdinalIgnoreCase)) return false;
+        verified?.Invoke(path);
+        return true;
     };
 
     /// <summary>Connects to another Kindtools app's pipe, checking that its server really is <paramref name="exeFileName"/>.</summary>
-    public static Func<CancellationToken, Task<PipeClient?>> Connector(string app, string exeFileName, HelloData me) =>
-        cancellationToken => PipeClient.TryConnectAsync(NameFor(app), me, TimeSpan.FromSeconds(1), ServerIs(exeFileName), cancellationToken);
+    public static Func<CancellationToken, Task<PipeClient?>> Connector(string app, string exeFileName, HelloData me, Action<string>? verified = null) =>
+        cancellationToken => PipeClient.TryConnectAsync(NameFor(app), me, TimeSpan.FromSeconds(1), ServerIs(exeFileName, verified), cancellationToken);
 
     private static string? ImagePath(uint pid)
     {
