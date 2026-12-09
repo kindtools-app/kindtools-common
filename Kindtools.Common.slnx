@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Kindtools.Common/Kindtools.Common.csproj" />
+    <Project Path="src/Kindtools.Common.Windows/Kindtools.Common.Windows.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Kindtools.Common.Tests/Kindtools.Common.Tests.csproj" />
+  </Folder>
+</Solution>
