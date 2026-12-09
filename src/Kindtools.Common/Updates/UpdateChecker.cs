@@ -5,7 +5,13 @@ using System.Text.Json;
 namespace Kindtools.Common.Updates;
 
 /// <summary>A newer release published on GitHub.</summary>
-public sealed record UpdateInfo(Version Version, string PageUrl);
+/// <param name="Exe">The app's exe attached to the release, when the app asked for one by name.</param>
+/// <param name="Checksums">The release's SHA256SUMS.txt.</param>
+public sealed record UpdateInfo(Version Version, string PageUrl, ReleaseAsset? Exe = null, ReleaseAsset? Checksums = null)
+{
+    /// <summary>The release carries what <see cref="UpdateInstaller"/> needs: the exe and its checksum file.</summary>
+    public bool CanInstall => Exe is not null && Checksums is not null;
+}
 
 public enum UpdateCheckStatus
 {
@@ -37,9 +43,11 @@ public interface IUpdateCheckState
 /// <summary>
 /// Looks for a newer release of the exe / portable build, at most once per <see cref="Interval"/>.
 /// The only request is an anonymous GET of the latest release from the GitHub API: no identifiers, no analytics;
-/// GitHub sees the IP address and the User-Agent "&lt;App&gt;/&lt;version&gt;". Nothing is downloaded or installed: the user
-/// gets a notice with a link to the release page, and only pages of the app's own releases are linked. Apps disable
-/// it in the Store build (the Store updates the app) and when the user turns it off.
+/// GitHub sees the IP address and the User-Agent "&lt;App&gt;/&lt;version&gt;". The check itself downloads nothing: the
+/// user gets a notice, only pages of the app's own releases are linked, and only when the user clicks "Install and
+/// restart" does <see cref="UpdateInstaller"/> download the release's exe (more anonymous GETs to GitHub, verified
+/// before it replaces anything). Apps disable the check in the Store build (the Store updates the app) and when the
+/// user turns it off.
 /// </summary>
 public sealed class UpdateChecker
 {
@@ -49,40 +57,59 @@ public sealed class UpdateChecker
     public const long MaxResponseBytes = 1024 * 1024;
 
     private readonly Func<CancellationToken, Task<string?>> _fetchLatestJson;
+    private readonly string? _exeAssetName;
     private readonly IUpdateCheckState _state;
     private readonly TimeProvider _time;
 
     /// <param name="repository">Repository name in the Kindtools organization, e.g. "volume-leveler".</param>
     /// <param name="fetchLatestJson">Returns the body of <see cref="LatestReleaseApi"/>, or null when there is no release yet (404). See <see cref="FetchLatestAsync"/>.</param>
+    /// <param name="exeAssetName">The app's exe as attached to releases ("QuickPair.exe"), so <see cref="UpdateInfo.Exe"/> is filled in; null: link only.</param>
     public UpdateChecker(
         string repository,
         Func<CancellationToken, Task<string?>> fetchLatestJson,
         IUpdateCheckState state,
         Version currentVersion,
+        TimeProvider? time = null,
+        string? exeAssetName = null)
+        : this(ReleaseSource.GitHub(repository), fetchLatestJson, state, currentVersion, exeAssetName, time)
+    {
+    }
+
+    /// <param name="source">The app's repository (<see cref="ReleaseSource.GitHub"/>).</param>
+    /// <param name="fetchLatestJson">Returns the body of <see cref="ReleaseSource.LatestReleaseApi"/>, or null when there is no release yet (404).</param>
+    /// <param name="exeAssetName">The app's exe as attached to releases ("QuickPair.exe"); null: link only.</param>
+    public UpdateChecker(
+        ReleaseSource source,
+        Func<CancellationToken, Task<string?>> fetchLatestJson,
+        IUpdateCheckState state,
+        Version currentVersion,
+        string? exeAssetName,
         TimeProvider? time = null)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(repository);
+        ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(fetchLatestJson);
         ArgumentNullException.ThrowIfNull(state);
         ArgumentNullException.ThrowIfNull(currentVersion);
-        Repository = repository;
+        Source = source;
         _fetchLatestJson = fetchLatestJson;
         _state = state;
+        _exeAssetName = exeAssetName;
         CurrentVersion = Normalize(currentVersion);
         _time = time ?? TimeProvider.System;
     }
 
+    public ReleaseSource Source { get; }
+
     /// <summary>Repository name in the Kindtools organization.</summary>
-    public string Repository { get; }
+    public string Repository => Source.Repository;
 
-    public string LatestReleaseApi => LatestReleaseApiFor(Repository);
+    public string LatestReleaseApi => Source.LatestReleaseApi.AbsoluteUri;
 
-    public string ReleasesPage => KindtoolsLinks.Releases(Repository);
+    public string ReleasesPage => Source.ReleasesPage;
 
     public Version CurrentVersion { get; }
 
-    public static string LatestReleaseApiFor(string repository) =>
-        "https://api.github.com/repos/" + KindtoolsLinks.RepositoryPath(repository) + "/releases/latest";
+    public static string LatestReleaseApiFor(string repository) => ReleaseSource.GitHub(repository).LatestReleaseApi.AbsoluteUri;
 
     /// <summary>An HttpClient for the check: short timeout, response size cap, GitHub JSON, "product/version" User-Agent.</summary>
     public static HttpClient CreateHttpClient(string product, Version version)
@@ -102,10 +129,15 @@ public sealed class UpdateChecker
     }
 
     /// <summary>GETs the latest release JSON; null when there is no release yet (404).</summary>
-    public static async Task<string?> FetchLatestAsync(HttpClient http, string repository, CancellationToken cancellationToken)
+    public static Task<string?> FetchLatestAsync(HttpClient http, string repository, CancellationToken cancellationToken) =>
+        FetchLatestAsync(http, ReleaseSource.GitHub(repository), cancellationToken);
+
+    /// <summary>GETs the latest release JSON; null when there is no release yet (404).</summary>
+    public static async Task<string?> FetchLatestAsync(HttpClient http, ReleaseSource source, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(http);
-        using var response = await http.GetAsync(new Uri(LatestReleaseApiFor(repository)), cancellationToken).ConfigureAwait(false);
+        ArgumentNullException.ThrowIfNull(source);
+        using var response = await http.GetAsync(source.LatestReleaseApi, cancellationToken).ConfigureAwait(false);
         if (response.StatusCode == HttpStatusCode.NotFound) return null;
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
@@ -144,7 +176,7 @@ public sealed class UpdateChecker
         }
 
         _state.MarkChecked(_time.GetUtcNow());
-        var latest = json is null ? null : Parse(json, Repository);
+        var latest = json is null ? null : Parse(json, Source, _exeAssetName);
         if (latest is null || latest.Version <= CurrentVersion)
         {
             return new UpdateCheckResult(UpdateCheckStatus.UpToDate);
@@ -169,10 +201,20 @@ public sealed class UpdateChecker
     /// kept only when it is a release page of <paramref name="repository"/> on github.com, otherwise the releases list
     /// is used.
     /// </summary>
-    public static UpdateInfo? Parse(string json, string repository)
+    public static UpdateInfo? Parse(string json, string repository, string? exeAssetName = null) =>
+        Parse(json, ReleaseSource.GitHub(repository), exeAssetName);
+
+    /// <summary>
+    /// Reads tag_name / html_url / assets of a release; drafts, pre-releases and odd tags are ignored. The page link
+    /// is kept only when it is a release page of the source's repository, otherwise the releases list is used.
+    /// Assets (<paramref name="exeAssetName"/> and SHA256SUMS.txt) are taken only from the repository's own release
+    /// downloads; an asset with an address elsewhere, no size or a malformed digest is left out.
+    /// </summary>
+    public static UpdateInfo? Parse(string json, ReleaseSource source, string? exeAssetName)
     {
         ArgumentNullException.ThrowIfNull(json);
-        var releases = KindtoolsLinks.Releases(repository);
+        ArgumentNullException.ThrowIfNull(source);
+        var releases = source.ReleasesPage;
         try
         {
             using var document = JsonDocument.Parse(json);
@@ -188,13 +230,12 @@ public sealed class UpdateChecker
             }
 
             string page = root.TryGetProperty("html_url", out var url) && url.ValueKind == JsonValueKind.String
-                && Uri.TryCreate(url.GetString(), UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps
-                && uri.IsDefaultPort && string.IsNullOrEmpty(uri.UserInfo)
-                && uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase)
-                && uri.AbsolutePath.StartsWith("/" + KindtoolsLinks.RepositoryPath(repository) + "/releases/", StringComparison.OrdinalIgnoreCase)
+                && Uri.TryCreate(url.GetString(), UriKind.Absolute, out var uri) && source.IsReleasePage(uri)
                     ? uri.AbsoluteUri
                     : releases;
-            return new UpdateInfo(version, page);
+            var exe = exeAssetName is null ? null : FindAsset(root, exeAssetName, source);
+            var sums = exe is null ? null : FindAsset(root, Sha256Sums.FileName, source);
+            return new UpdateInfo(version, page, exe, sums);
         }
         catch (JsonException)
         {
@@ -223,6 +264,50 @@ public sealed class UpdateChecker
     }
 
     private static Version Normalize(Version v) => new(v.Major, Math.Max(v.Minor, 0), Math.Max(v.Build, 0));
+
+    private static ReleaseAsset? FindAsset(JsonElement root, string name, ReleaseSource source)
+    {
+        if (!root.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        foreach (var asset in assets.EnumerateArray())
+        {
+            if (asset.ValueKind != JsonValueKind.Object
+                || !asset.TryGetProperty("name", out var n) || n.ValueKind != JsonValueKind.String
+                || !string.Equals(n.GetString(), name, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (!asset.TryGetProperty("browser_download_url", out var u) || u.ValueKind != JsonValueKind.String
+                || !Uri.TryCreate(u.GetString(), UriKind.Absolute, out var download) || !source.IsAssetUrl(download)
+                || !asset.TryGetProperty("size", out var s) || !s.TryGetInt64(out var size) || size <= 0)
+            {
+                return null;
+            }
+
+            string? digest = null;
+            if (asset.TryGetProperty("digest", out var d) && d.ValueKind == JsonValueKind.String)
+            {
+                // Another algorithm leaves no digest to compare; SHA256SUMS.txt still decides.
+                var text = d.GetString()!;
+                if (text.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+                {
+                    digest = Sha256Sums.NormalizeHash(text);
+                    if (digest is null)
+                    {
+                        return null;
+                    }
+                }
+            }
+
+            return new ReleaseAsset(n.GetString()!, download, size, digest);
+        }
+
+        return null;
+    }
 
     private static bool IsTrue(JsonElement root, string name) =>
         root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;

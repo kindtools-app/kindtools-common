@@ -5,11 +5,19 @@ git submodule in `external/kindtools-common` and references the projects it need
 
 | Project | Target | Contents |
 |---|---|---|
-| `Kindtools.Common` | `net10.0` | `KindtoolsLinks`, `AppEdition`, `IStartupRegistration`, update check (`Updates/UpdateChecker`), data folder (`Storage/DataLocation`), `Storage/AtomicFile`, `Logging/FileLog` |
-| `Kindtools.Common.Windows` | `net10.0-windows10.0.19041.0` | `PackageInfo` (MSIX), `Startup/RunKeyStartupRegistration`, `Startup/PackagedStartupRegistration`, `SingleInstance`, `Shell`, `SecurePipes` |
+| `Kindtools.Common` | `net10.0` | `KindtoolsLinks`, `AppEdition`, `IStartupRegistration`, update check and self-update of the exe / portable build (`Updates/UpdateChecker`, `Updates/UpdateInstaller`, `Updates/ReleaseSource`, `Updates/Sha256Sums`), data folder (`Storage/DataLocation`), `Storage/AtomicFile`, `Logging/FileLog` |
+| `Kindtools.Common.Windows` | `net10.0-windows10.0.19041.0` | `PackageInfo` (MSIX), `Startup/RunKeyStartupRegistration`, `Startup/PackagedStartupRegistration`, `SingleInstance` (waits for the old instance after a self-update), `Shell`, `SecurePipes` |
 
 `Kindtools.Common/Interop` holds the local pipe protocol between the apps (v1: Volume Leveler's read-only status for
 Quick Pair); `SecurePipes` adds the Windows checks (current user and session only, no network, verified server exe).
+
+Updates: the exe / portable build checks GitHub for the latest release once a day (anonymous GET, switchable). When
+the user clicks "Install and restart", `UpdateInstaller` downloads the release's exe and `SHA256SUMS.txt` from the
+app's own GitHub release (https, GitHub hosts only), accepts the exe only if its SHA-256 matches both
+`SHA256SUMS.txt` and GitHub's asset digest and its version resource names the same product and the release version,
+swaps it in (the old exe stays as `<exe>.old` until the next start, rolled back on any error) and restarts the app
+with `--updated-from <version>`. The Store (MSIX) build never checks or updates itself. If anything fails, including a
+folder that can't be written to, the app offers the release page instead.
 
 Rules:
 

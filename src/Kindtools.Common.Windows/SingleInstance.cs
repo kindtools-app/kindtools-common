@@ -21,11 +21,27 @@ public sealed partial class SingleInstance : IDisposable
     /// <param name="mutexName">E.g. @"Local\VolumeLeveler-…".</param>
     /// <param name="showEventName">Signalled by a second launch.</param>
     /// <param name="exitEventName">Signalled by a second launch with the exit argument; null when the app has none.</param>
-    public SingleInstance(string mutexName, string showEventName, string? exitEventName = null)
+    /// <param name="waitForPrevious">
+    /// After a self-update the new exe starts while the old one is still closing: wait up to this long for it to release
+    /// the mutex instead of signalling it. Zero (default): don't wait.
+    /// </param>
+    public SingleInstance(string mutexName, string showEventName, string? exitEventName = null, TimeSpan waitForPrevious = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(mutexName);
         ArgumentException.ThrowIfNullOrEmpty(showEventName);
         _mutex = new Mutex(initiallyOwned: true, mutexName, out _owned);
+        if (!_owned && waitForPrevious > TimeSpan.Zero)
+        {
+            try
+            {
+                _owned = _mutex.WaitOne(waitForPrevious);
+            }
+            catch (AbandonedMutexException)
+            {
+                _owned = true; // the old instance ended without releasing it: ours now
+            }
+        }
+
         _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, showEventName);
         if (exitEventName is not null) _exitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, exitEventName);
     }
