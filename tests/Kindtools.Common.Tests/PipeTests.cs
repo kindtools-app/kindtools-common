@@ -96,7 +96,7 @@ public sealed class PipeServerTests : IAsyncLifetime
         var status = data!.Value.Deserialize<LevelerStatus>(PipeJson.Options)!;
         Assert.True(status.LevelingEnabled);
         Assert.Equal("Spotify", Assert.Single(status.Apps).Name);
-        Assert.Equal(-3, status.Apps[0].ReductionDb);
+        Assert.Equal(-3, status.Apps[0].GainDb);
     }
 
     [Fact]

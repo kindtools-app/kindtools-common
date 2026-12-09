@@ -36,5 +36,5 @@ public sealed record LevelerStatus(bool LevelingEnabled, string? Device, IReadOn
 /// <param name="Leveling">The Leveler adjusts this app.</param>
 /// <param name="VoiceChat">Voice chat mode.</param>
 /// <param name="Volume">The user's volume for the app (0..1).</param>
-/// <param name="ReductionDb">How much the Leveler currently turns it down (0 or negative, whole dB).</param>
-public sealed record LevelerApp(string Key, string Name, bool Active, bool Leveling, bool VoiceChat, bool Muted, double Volume, int ReductionDb);
+/// <param name="GainDb">What the Leveler currently adds to the user's volume, in whole dB (negative turns it down; 0 when not leveling).</param>
+public sealed record LevelerApp(string Key, string Name, bool Active, bool Leveling, bool VoiceChat, bool Muted, double Volume, int GainDb);
