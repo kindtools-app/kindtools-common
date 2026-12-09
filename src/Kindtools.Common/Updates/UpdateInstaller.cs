@@ -39,7 +39,7 @@ public sealed record UpdateInstallResult(UpdateInstallError Error, string? Detai
 
     public bool Succeeded => Error == UpdateInstallError.None;
 
-    public override string ToString() => Detail is null ? Error.ToString() : Error + ": " + Detail;
+    public override string ToString() => Succeeded ? "OK" : Detail is null ? Error.ToString() : Error + ": " + Detail;
 }
 
 /// <summary>
