@@ -58,7 +58,9 @@ public sealed record DataLocation(string SettingsDirectory, string LogDirectory,
         if (!isPackaged && !string.IsNullOrEmpty(exeDirectory))
         {
             var portable = Path.Combine(exeDirectory, PortableFolderName);
-            if (Directory.Exists(portable) ? canWrite(portable) : canWrite(exeDirectory))
+            // Portable only when the Data folder is already there (the zip ships it). A plain exe run from Downloads
+            // keeps its files in the profile instead of littering that folder (C5).
+            if (Directory.Exists(portable) && canWrite(portable))
             {
                 return new DataLocation(portable, portable, IsPortable: true);
             }

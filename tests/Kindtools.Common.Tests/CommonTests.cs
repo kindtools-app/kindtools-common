@@ -39,8 +39,18 @@ public class DataLocationTests : IDisposable
     }
 
     [Fact]
-    public void Writable_exe_folder_is_portable()
+    public void Writable_exe_folder_without_data_folder_uses_the_profile()
     {
+        var location = DataLocation.Resolve(null, _dir.Path, isPackaged: false, Profile, _ => true);
+        Assert.Equal("/profile/settings", location.SettingsDirectory);
+        Assert.False(location.IsPortable);
+        Assert.False(Directory.Exists(Path.Combine(_dir.Path, "Data")));
+    }
+
+    [Fact]
+    public void Writable_data_folder_next_to_the_exe_is_portable()
+    {
+        Directory.CreateDirectory(Path.Combine(_dir.Path, "Data"));
         var location = DataLocation.Resolve(null, _dir.Path, isPackaged: false, Profile, _ => true);
         Assert.Equal(Path.Combine(_dir.Path, "Data"), location.SettingsDirectory);
         Assert.Equal(Path.Combine(_dir.Path, "Data"), location.LogDirectory);
@@ -51,6 +61,7 @@ public class DataLocationTests : IDisposable
     [Fact]
     public void Read_only_exe_folder_falls_back_to_profile_folders()
     {
+        Directory.CreateDirectory(Path.Combine(_dir.Path, "Data"));
         var location = DataLocation.Resolve(null, _dir.Path, isPackaged: false, Profile, _ => false);
         Assert.Equal("/profile/settings", location.SettingsDirectory);
         Assert.Equal("/profile/log", location.LogDirectory);
