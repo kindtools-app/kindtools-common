@@ -45,6 +45,10 @@ public static partial class SecurePipes
         return path is not null && string.Equals(Path.GetFileName(path), exeFileName, StringComparison.OrdinalIgnoreCase);
     };
 
+    /// <summary>Connects to another Kindtools app's pipe, checking that its server really is <paramref name="exeFileName"/>.</summary>
+    public static Func<CancellationToken, Task<PipeClient?>> Connector(string app, string exeFileName, HelloData me) =>
+        cancellationToken => PipeClient.TryConnectAsync(NameFor(app), me, TimeSpan.FromSeconds(1), ServerIs(exeFileName), cancellationToken);
+
     private static string? ImagePath(uint pid)
     {
         const uint QueryLimitedInformation = 0x1000;

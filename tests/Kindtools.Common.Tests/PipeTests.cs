@@ -172,3 +172,72 @@ public sealed class PipeServerTests : IAsyncLifetime
         Assert.True(condition());
     }
 }
+
+public class LevelerStatusSanitizerTests
+{
+    [Fact]
+    public void Cleans_names_and_clamps_values()
+    {
+        var raw = new LevelerStatus(true, "Spe\u202Eakers\n", [
+            new LevelerApp(@"C:\x\evil.exe", "\u202Egnp.exe" + new string('a', 200), true, true, false, false, 7, -999),
+            new LevelerApp("", "no key", true, true, false, false, 0.5, 0),
+            new LevelerApp(@"C:\x\quiet.exe", "\u0007", true, true, false, false, double.NaN, 99),
+        ]);
+        var clean = LevelerStatusSanitizer.Sanitize(raw);
+        Assert.Equal("Speakers", clean.Device);
+        Assert.Equal(2, clean.Apps.Count);
+        Assert.StartsWith("gnp.exe", clean.Apps[0].Name, StringComparison.Ordinal);
+        Assert.Equal(LevelerStatusSanitizer.MaxText, clean.Apps[0].Name.Length);
+        Assert.Equal(1, clean.Apps[0].Volume);
+        Assert.Equal(-60, clean.Apps[0].GainDb);
+        Assert.Equal("quiet", clean.Apps[1].Name);
+        Assert.Equal(0, clean.Apps[1].Volume);
+        Assert.Equal(40, clean.Apps[1].GainDb);
+    }
+
+    [Fact]
+    public void Caps_the_number_of_apps()
+    {
+        var many = Enumerable.Range(0, 500).Select(i => new LevelerApp($"k{i}", "n", true, true, false, false, 1, 0)).ToList();
+        Assert.Equal(LevelerStatusSanitizer.MaxApps, LevelerStatusSanitizer.Sanitize(new LevelerStatus(true, null, many)).Apps.Count);
+    }
+}
+
+public class LevelerLinkTests
+{
+    [Fact]
+    public async Task Follows_the_leveler_coming_and_going()
+    {
+        string name = "kt-link-" + Guid.NewGuid().ToString("N")[..12];
+        var hello = new HelloData("QuickPair", "1.6.0", PipeFraming.ProtocolVersion);
+        var updates = new System.Collections.Concurrent.BlockingCollection<LevelerStatus?>();
+        await using var link = new LevelerLink(
+            ct => PipeClient.TryConnectAsync(name, hello, TimeSpan.FromMilliseconds(500), cancellationToken: ct),
+            TimeSpan.FromMilliseconds(100));
+        link.StatusChanged += updates.Add;
+        link.Start();
+
+        var status = new LevelerStatus(true, "Speakers", [new LevelerApp("a.exe", "A‮", true, true, false, false, 0.5, -2)]);
+        var server = new PipeServer(name, new HelloData(LevelerPipe.App, "1.0.1", 1),
+            new Dictionary<string, PipeCommandHandler> { [LevelerPipe.GetStatus] = (_, _) => Task.FromResult<object?>(status) },
+            [LevelerPipe.StatusChanged]);
+        server.Start();
+
+        var first = Next(updates);
+        Assert.Equal("A", first!.Apps[0].Name); // sanitized
+
+        for (int i = 0; i < 100 && server.ClientCount == 0; i++) await Task.Delay(20);
+        await server.BroadcastAsync(LevelerPipe.StatusChanged, status with { LevelingEnabled = false });
+        Assert.False(Next(updates)!.LevelingEnabled);
+
+        await server.DisposeAsync();
+        Assert.Null(Next(updates));
+        Assert.Null(link.Status);
+    }
+
+    private static LevelerStatus? Next(System.Collections.Concurrent.BlockingCollection<LevelerStatus?> updates)
+    {
+        Assert.True(updates.TryTake(out var item, TimeSpan.FromSeconds(10)));
+        return item;
+    }
+}
